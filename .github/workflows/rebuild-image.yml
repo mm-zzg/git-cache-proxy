@@ -63,9 +63,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - if: ${{ inputs.force != true }}
         uses: aquasecurity/setup-trivy@v0.3.1
-      # Exit code 2 distinguishes fixable OS CVEs from Trivy runtime errors (1),
-      # so a scanner or network failure fails the job instead of triggering a
-      # spurious rebuild.
+      # Exit code 2 distinguishes fixable OS CVEs from Trivy runtime errors (1).
+      # A missing release manifest is the only runtime error that needs a build.
       - name: Scan latest image
         id: scan
         run: |
@@ -80,15 +79,19 @@ jobs:
             --scanners vuln \
             --ignore-unfixed \
             --exit-code 2 \
-            "${{ env.IMAGE }}:${{ steps.latest.outputs.version }}"
+            "${{ env.IMAGE }}:${{ steps.latest.outputs.version }}" > "$RUNNER_TEMP/trivy-scan.log" 2>&1
           code=$?
           set -e
+          cat "$RUNNER_TEMP/trivy-scan.log"
           if [ "$code" -eq 2 ]; then
             echo "rebuild=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Fixable OS vulnerabilities found in ${{ env.IMAGE }}:${{ steps.latest.outputs.version }}; rebuilding."
           elif [ "$code" -eq 0 ]; then
             echo "rebuild=false" >> "$GITHUB_OUTPUT"
             echo "::notice::No fixable OS vulnerabilities in ${{ env.IMAGE }}:${{ steps.latest.outputs.version }}; skipping rebuild."
+          elif [ "$code" -eq 1 ] && grep -Fq "remote error: GET https://ghcr.io/v2/${IMAGE#ghcr.io/}/manifests/${{ steps.latest.outputs.version }}: MANIFEST_UNKNOWN:" "$RUNNER_TEMP/trivy-scan.log"; then
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Image ${{ env.IMAGE }}:${{ steps.latest.outputs.version }} not found; building."
           else
             exit "$code"
           fi
